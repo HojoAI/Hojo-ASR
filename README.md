@@ -5,7 +5,7 @@
 
 ### Introduction
 
-Hojo-ASR-V1 is a high-performance conversational speech recognition model powered by the Qwen3 LLM decoder. It adopts the classic Encoder-Adapter-LLM framework with a customized multi-frame acoustic fusion architecture, fully leveraging acoustic fine-grained features and strong LLM semantic capabilities. 
+Hojo-ASR-V1 is a high-performance conversational speech recognition model powered by the Qwen3 LLM decoder. It adopts the classic Encoder-Adapter-LLM framework, fully leveraging acoustic fine-grained features and strong LLM semantic capabilities. 
 
 Optimized with multi-stage modular training and reinforcement learning, the model specializes in complex real-world scenarios including noisy environments, informal pronunciation, oral correction and Chinese-English code-switching. It currently supports accurate recognition of Mandarin, English, Cantonese, and Sichuan dialect, delivering balanced accuracy and inference efficiency for industrial deployment.
 
@@ -39,7 +39,7 @@ parser.add_argument(
 parser.add_argument("--device", type=str, default="cuda:0")
 args = parser.parse_args()
 
-model = HOJO_ASR.load_model("/path/to/model_folder", device=args.device)
+model = HOJO_ASR.load_model("HojoAI/Hojo-ASR-V1", device=args.device)
 
 # Transcribe
 # List of wav paths; for a single scp file pass a str (see dataset.resolve_infer_audio_input)
@@ -93,6 +93,7 @@ Contact us or email developer@hojoai.com to discuss your requirements.
 ## Credits
 Thanks to the following open-source works:
 - [Qwen](https://huggingface.co/Qwen)
+- [WeNet](https://github.com/wenet-e2e/wenet)
 - [WenetSpeech-Yue](https://github.com/ASLP-lab/WenetSpeech-Yue)
 - [WenetSpeech-Chuan](https://github.com/ASLP-lab/WenetSpeech-Chuan)
 
