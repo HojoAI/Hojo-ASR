@@ -22,7 +22,7 @@ from typing import Tuple, Optional
 import torch
 from torch import nn
 import torch.nn.functional as F
-from hojo_asr.wenet.transformer.attention import MultiHeadedAttention
+from hojo_asr_fa.wenet.transformer.attention import MultiHeadedAttention
 
 
 class GroupedRelPositionMultiHeadedAttention(MultiHeadedAttention):

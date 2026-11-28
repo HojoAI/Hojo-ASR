@@ -19,9 +19,9 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from hojo_asr.wenet.transformer.subsampling import BaseSubsampling
+from hojo_asr_fa.wenet.transformer.subsampling import BaseSubsampling
 from typing import Tuple
-from hojo_asr.wenet.squeezeformer.conv2d import Conv2dValid
+from hojo_asr_fa.wenet.squeezeformer.conv2d import Conv2dValid
 
 
 class DepthwiseConv2dSubsampling4(BaseSubsampling):

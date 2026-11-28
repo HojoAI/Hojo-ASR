@@ -18,7 +18,7 @@ from typing import Tuple, Union
 
 import torch
 
-from hojo_asr.wenet.utils.mask import make_pad_mask
+from hojo_asr_fa.wenet.utils.mask import make_pad_mask
 
 
 class BaseSubsampling(torch.nn.Module):

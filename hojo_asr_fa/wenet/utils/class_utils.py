@@ -3,13 +3,13 @@
 # Copyright [2023-11-28] <sxc19@mails.tsinghua.edu.cn, Xingchen Song>
 import torch
 from torch.nn import BatchNorm1d, LayerNorm
-from hojo_asr.wenet.paraformer.embedding import ParaformerPositinoalEncoding
-from hojo_asr.wenet.transformer.norm import RMSNorm
-from hojo_asr.wenet.transformer.positionwise_feed_forward import (
+from hojo_asr_fa.wenet.paraformer.embedding import ParaformerPositinoalEncoding
+from hojo_asr_fa.wenet.transformer.norm import RMSNorm
+from hojo_asr_fa.wenet.transformer.positionwise_feed_forward import (
     GatedVariantsMLP, MoEFFNLayer, PositionwiseFeedForward)
 
-from hojo_asr.wenet.transformer.swish import Swish
-from hojo_asr.wenet.transformer.subsampling import (
+from hojo_asr_fa.wenet.transformer.swish import Swish
+from hojo_asr_fa.wenet.transformer.subsampling import (
     LinearNoSubsampling,
     EmbedinigNoSubsampling,
     Conv1dSubsampling2,
@@ -18,20 +18,20 @@ from hojo_asr.wenet.transformer.subsampling import (
     Conv2dSubsampling8,
     StackNFramesSubsampling,
 )
-from hojo_asr.wenet.efficient_conformer.subsampling import Conv2dSubsampling2
-from hojo_asr.wenet.squeezeformer.subsampling import DepthwiseConv2dSubsampling4
-from hojo_asr.wenet.transformer.embedding import (PositionalEncoding,
+from hojo_asr_fa.wenet.efficient_conformer.subsampling import Conv2dSubsampling2
+from hojo_asr_fa.wenet.squeezeformer.subsampling import DepthwiseConv2dSubsampling4
+from hojo_asr_fa.wenet.transformer.embedding import (PositionalEncoding,
                                          RelPositionalEncoding,
                                          RopePositionalEncoding,
                                          WhisperPositionalEncoding,
                                          LearnablePositionalEncoding,
                                          NoPositionalEncoding)
-from hojo_asr.wenet.transformer.attention import (MultiHeadedAttention,
+from hojo_asr_fa.wenet.transformer.attention import (MultiHeadedAttention,
                                          MultiHeadedCrossAttention,
                                          RelPositionMultiHeadedAttention,
                                          RopeMultiHeadedAttention,
                                          ShawRelPositionMultiHeadedAttention)
-from hojo_asr.wenet.efficient_conformer.attention import (
+from hojo_asr_fa.wenet.efficient_conformer.attention import (
     GroupedRelPositionMultiHeadedAttention)
 
 WENET_ACTIVATION_CLASSES = {

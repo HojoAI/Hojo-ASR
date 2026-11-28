@@ -19,11 +19,16 @@ from typing import Tuple
 import torch
 from torch import nn
 
-from hojo_asr.wenet.utils.class_utils import WENET_NORM_CLASSES
+from hojo_asr_fa.wenet.utils.class_utils import WENET_NORM_CLASSES
 
 
 class ConvolutionModule(nn.Module):
     """ConvolutionModule in Conformer model."""
+
+    # Frames at or beyond this index are extra length-bucket padding. They
+    # are zeroed before the depthwise conv so they act like its own zero
+    # padding, matching a run without the bucket padding.
+    time_limit = None
 
     def __init__(
         self,
@@ -134,6 +139,8 @@ class ConvolutionModule(nn.Module):
         # GLU mechanism
         x = self.pointwise_conv1(x)  # (batch, 2*channel, dim)
         x = nn.functional.glu(x, dim=1)  # (batch, channel, dim)
+        if self.time_limit is not None and self.time_limit < x.size(2):
+            x[:, :, self.time_limit:] = 0.0
 
         # 1D Depthwise Conv
         x = self.depthwise_conv(x)

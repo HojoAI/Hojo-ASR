@@ -5,7 +5,7 @@ from torch.nn.utils.rnn import pad_sequence
 from typing import Optional, Tuple, Any
 import logging
 
-from hojo_asr.wenet.utils.mask import make_pad_mask
+from hojo_asr_fa.wenet.utils.mask import make_pad_mask
 # from https://github.com/astramind-ai/Mixture-of-depths/blob/main/MoD/MoD.py#L11
 class TokenRouter(nn.Module):
     def __init__(self, embed_dim):

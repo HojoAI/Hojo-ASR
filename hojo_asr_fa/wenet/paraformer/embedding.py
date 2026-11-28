@@ -1,4 +1,4 @@
-from hojo_asr.wenet.transformer.embedding import WhisperPositionalEncoding
+from hojo_asr_fa.wenet.transformer.embedding import WhisperPositionalEncoding
 
 
 class ParaformerPositinoalEncoding(WhisperPositionalEncoding):

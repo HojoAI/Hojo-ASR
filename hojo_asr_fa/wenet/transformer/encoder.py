@@ -20,11 +20,11 @@ import logging
 import torch
 import torch.utils.checkpoint as ckpt
 
-from hojo_asr.wenet.transformer.convolution import ConvolutionModule
-from hojo_asr.wenet.transformer.encoder_layer import TransformerEncoderLayer
-from hojo_asr.wenet.transformer.encoder_layer import ConformerEncoderLayer
-from hojo_asr.wenet.transformer.MoD import MoD
-from hojo_asr.wenet.utils.class_utils import (
+from hojo_asr_fa.wenet.transformer.convolution import ConvolutionModule
+from hojo_asr_fa.wenet.transformer.encoder_layer import TransformerEncoderLayer
+from hojo_asr_fa.wenet.transformer.encoder_layer import ConformerEncoderLayer
+from hojo_asr_fa.wenet.transformer.MoD import MoD
+from hojo_asr_fa.wenet.utils.class_utils import (
     WENET_EMB_CLASSES,
     WENET_MLP_CLASSES,
     WENET_NORM_CLASSES,
@@ -32,9 +32,9 @@ from hojo_asr.wenet.utils.class_utils import (
     WENET_ATTENTION_CLASSES,
     WENET_ACTIVATION_CLASSES,
 )
-from hojo_asr.wenet.utils.mask import make_pad_mask
-from hojo_asr.wenet.utils.mask import add_optional_chunk_mask
-from hojo_asr.wenet.utils.common import mask_to_bias
+from hojo_asr_fa.wenet.utils.mask import make_pad_mask
+from hojo_asr_fa.wenet.utils.mask import add_optional_chunk_mask
+from hojo_asr_fa.wenet.utils.common import mask_to_bias
 
 
 class BaseEncoder(torch.nn.Module):

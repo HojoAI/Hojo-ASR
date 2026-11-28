@@ -18,7 +18,7 @@
 from typing import Tuple, Union
 
 import torch
-from hojo_asr.wenet.transformer.subsampling import BaseSubsampling
+from hojo_asr_fa.wenet.transformer.subsampling import BaseSubsampling
 
 
 class Conv2dSubsampling2(BaseSubsampling):

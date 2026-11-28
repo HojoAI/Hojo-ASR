@@ -1,45 +1,49 @@
 
-# Hojo-ASR-V1
+# Hojo-ASR-V1.5
 
 ## Overview
 
 ### Introduction
 
-Hojo-ASR-V1 is a high-performance conversational speech recognition model powered by the Qwen3 LLM decoder. It adopts the classic Encoder-Adapter-LLM framework, fully leveraging acoustic fine-grained features and strong LLM semantic capabilities. 
+Hojo-ASR-V1.5 is a high-performance conversational speech recognition model powered by the Qwen3 LLM decoder. It adopts the classic Encoder-Adapter-LLM framework, fully leveraging acoustic fine-grained features and strong LLM semantic capabilities.
 
 Optimized with multi-stage modular training and reinforcement learning, the model specializes in complex real-world scenarios including noisy environments, informal pronunciation, oral correction and Chinese-English code-switching. It currently supports accurate recognition of Mandarin, English, Cantonese, and Sichuan dialect, delivering balanced accuracy and inference efficiency for industrial deployment.
-
 
 ## Quickstart
 
 ### Environment Setup
 
-The easiest way to use Hojo-ASR is to install the `hojo-asr` Python package from PyPI.
+The easiest way to use Hojo-ASR is to install the `hojo_asr_fa` Python package from PyPI.
 
 ```bash
 conda create -n hojo-asr python=3.10
 conda activate hojo-asr
 ```
 
-Run the following command to get the minimal installation with transformers-backend support:
+Requires Linux, an NVIDIA Ampere/Ada/Hopper GPU, and FFmpeg shared libraries. Building Flash Attention also requires CUDA toolkit 12.0+ and a C++ compiler.
+
+Install CUDA-enabled PyTorch and TorchAudio before Flash Attention and the inference library:
 
 ```bash
-pip install -U hojo-asr
+pip install "torch>=2.9.1,<2.10" "torchaudio>=2.9.1,<2.10" --index-url https://download.pytorch.org/whl/cu128
+pip install "setuptools>=77.0.0" wheel packaging ninja
+MAX_JOBS=1 NVCC_THREADS=1 pip install "flash-attn>=2.8.3.post1,<2.9" --no-build-isolation
+pip install -U hojo_asr_fa
 ```
 
 ### Sample Usage
 
 ```python
-from hojo_asr import HOJO_ASR
+from hojo_asr_fa import HOJO_ASR
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
     "--batch_size", type=int, default=10, help="batch size for inference"
 )
-parser.add_argument("--device", type=str, default="cuda:0")
+parser.add_argument("--device", type=int, default=0)
 args = parser.parse_args()
 
-model = HOJO_ASR.load_model("HojoAI/Hojo-ASR-V1", device=args.device)
+model = HOJO_ASR.load_model("HojoAI/Hojo-ASR-V1.5", device=args.device)
 
 # Transcribe
 # List of wav paths; for a single scp file pass a str (see dataset.resolve_infer_audio_input)
@@ -67,24 +71,25 @@ for val in res:
 
 ASR Benchmarks on Public English Datasets (WER ↓)
 
-| Dataset | Hojo-ASR 4B |
-|:--------:|:-----------------:|
-| AMI | 8.64 |
-| Earnings22 | 8.54 |
-| Gigaspeech | 7.6 |
-| LibriSpeech Clean | 1.74 |
-| LibriSpeech Other | 3.66 |
-| SPGISpeech | 1.92 |
-| Tedlium | 3.13 |
-| Voxpopuli | 7.02 |
-
+|       Dataset       | Hojo-ASR-V1.5 |
+| :------------------: | :-----------: |
+|     AMI-Cleaned     |     7.27     |
+|  Earnings22-Cleaned  |     6.09     |
+|  Gigaspeech-Cleaned  |      7.4      |
+|  LibriSpeech Clean  |     1.15     |
+|  LibriSpeech Other  |      2.6      |
+|      SPGISpeech      |      1.7      |
+|       URGENT24       |     9.86     |
+| Voice Arena Monsoon |     3.53     |
+| Voxpopuli-AA-Cleaned |     2.04     |
 
 ## Roadmap
-- [x] release Hojo-ASR-4B model and inference engine
-- [x] support Mandarin, English, Cantonese, and Sichuan dialect
-- [ ] support multi-lingual and multi-dialect
 
-  
+- [X] release Hojo-ASR-V1 model and inference engine
+- [X] support Mandarin, English, Cantonese, and Sichuan dialect
+- [X] support multi-lingual and multi-dialect ([Hojo-ASR-Multi-V1](https://huggingface.co/HojoAI/Hojo-ASR-Multi-V1))
+- [X] release Hojo-ASR-V1.5 model and inference engine
+
 ## Commercial Support
 We offer commercial support for teams integrating Hojo ASR into their products. This includes integration assistance, custom voice development, and enterprise licensing.
 

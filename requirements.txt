@@ -1,19 +1,13 @@
 # Legacy dependency list. Prefer: pip install -e .
 # Dependencies are defined in pyproject.toml.
-accelerate==1.12.0
-langid==1.1.6
-librosa==0.11.0
-numpy==1.26.4
-omegaconf==2.3.0
-onnx==1.19.1
-PyYAML==6.0.3
-requests==2.32.5
-safetensors==0.7.0
-scipy==1.15.3
-sentencepiece==0.2.1
-soundfile==0.13.1
-torch==2.5.1
-torchaudio==2.5.1
-tqdm==4.67.1
-transformers>=4.57.3,<5.0.0
-openai-whisper==20250625
+flash-attn>=2.8.3.post1,<2.9
+huggingface_hub>=0.36.2,<1.0
+numpy>=2.2.6,<3.0
+omegaconf>=2.3.0,<3.0
+safetensors>=0.8.0,<0.9
+soundfile>=0.14.0,<0.15
+torch>=2.9.1,<2.10
+torchaudio>=2.9.1,<2.10
+torchcodec>=0.9.0,<0.10
+transformers>=4.57.6,<4.58
+openai-whisper>=20250625

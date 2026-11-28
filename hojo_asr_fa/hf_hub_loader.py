@@ -44,9 +44,9 @@ def empty_weights_init() -> Iterator[None]:
         try:
             from accelerate import init_empty_weights
         except ImportError:
-            logging.warning(
-                "accelerate not installed; using torch.device('meta') for skeleton init"
-            )
+            # logging.warning(
+            #     "accelerate not installed; using torch.device('meta') for skeleton init"
+            # )
             with torch.device("meta"):
                 yield
         else:

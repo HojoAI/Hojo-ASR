@@ -21,7 +21,7 @@ import torch
 import torch.nn.functional as F
 import numpy as np
 
-from hojo_asr.wenet.utils.rope_utils import precompute_freqs_cis
+from hojo_asr_fa.wenet.utils.rope_utils import precompute_freqs_cis
 
 
 class PositionalEncoding(torch.nn.Module):

@@ -21,7 +21,7 @@ from typing import Optional, Tuple
 import torch
 from torch import nn
 
-from hojo_asr.wenet.utils.class_utils import WENET_NORM_CLASSES
+from hojo_asr_fa.wenet.utils.class_utils import WENET_NORM_CLASSES
 
 
 class TransformerEncoderLayer(nn.Module):

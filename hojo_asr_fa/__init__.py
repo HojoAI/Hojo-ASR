@@ -16,9 +16,9 @@
 
 """HOJO ASR: speech recognition with audio encoder, Conformer adapter, and causal LM."""
 
-__version__ = "0.1.2"
-from hojo_asr.hf_hub_loader import HuggingFaceResourceLoader, ModelAssets, load_model as load_model_assets
-from hojo_asr.hojo_asr_model import HOJO_ASR
+__version__ = "0.1.1"
+from hojo_asr_fa.hf_hub_loader import HuggingFaceResourceLoader, ModelAssets, load_model as load_model_assets
+from hojo_asr_fa.hojo_asr_model import HOJO_ASR
 __all__ = ["HOJO_ASR", "__version__"]
 __all__ = [
     "HOJO_ASR",

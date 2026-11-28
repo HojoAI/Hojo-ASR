@@ -14,9 +14,13 @@
 # limitations under the License.
 #
 
+import math
+import types
+
 import numpy as np
 
 import torch
+from flash_attn import flash_attn_varlen_func
 from torch import nn
 from torch.nn import functional as F
 
@@ -43,6 +47,31 @@ def _get_feat_extract_output_lengths(input_lengths, n_window=100):
     return output_lengths
 
 
+def _varlen_attention_forward(self, hidden_states, cu_seqlens=None, attention_mask=None, max_seqlen=None, **kwargs):
+    if max_seqlen is None:
+        return type(self).forward(
+            self, hidden_states, cu_seqlens=cu_seqlens, attention_mask=attention_mask, **kwargs
+        )
+    seq_length = hidden_states.shape[0]
+    q = self.q_proj(hidden_states).view(seq_length, self.num_heads, self.head_dim)
+    k = self.k_proj(hidden_states).view(seq_length, self.num_heads, self.head_dim)
+    v = self.v_proj(hidden_states).view(seq_length, self.num_heads, self.head_dim)
+    if q.dtype not in (torch.float16, torch.bfloat16):
+        q, k, v = q.half(), k.half(), v.half()
+    out = flash_attn_varlen_func(
+        q,
+        k,
+        v,
+        cu_seqlens,
+        cu_seqlens,
+        max_seqlen,
+        max_seqlen,
+        softmax_scale=self.scaling,
+        causal=False,
+    )
+    return self.out_proj(out.reshape(seq_length, -1))
+
+
 class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
     config: Qwen3OmniMoeAudioEncoderConfig
     main_input_name = "input_features"
@@ -50,6 +79,10 @@ class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
     _supports_sdpa = True
     _supports_flash_attn = False
     _supports_flash_attn_2 = False
+
+    # True: flash_attn_varlen_func per utterance. False: the original eager
+    # attention over the packed batch with a dense block-diagonal mask.
+    use_flash_attention = True
 
     def __init__(self, config: Qwen3OmniMoeAudioEncoderConfig):
         config._attn_implementation = "eager"
@@ -65,6 +98,8 @@ class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
         self.n_window = config.n_window
         self.positional_embedding = SinusoidsPositionEmbedding(self.max_source_positions, embed_dim)
         self.layers = nn.ModuleList([Qwen3OmniMoeAudioEncoderLayer(config) for _ in range(config.encoder_layers)])
+        for layer in self.layers:
+            layer.self_attn.forward = types.MethodType(_varlen_attention_forward, layer.self_attn)
         self.ln_post = nn.LayerNorm(config.d_model)
         self.gradient_checkpointing = False
         self.conv2d1 = nn.Conv2d(1, config.downsample_hidden_size, 3, 2, padding=1)
@@ -153,9 +188,10 @@ class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
         chunk_list = input_features.T.split(chunk_lengths.tolist(), dim=0)
         padded_feature = nn.utils.rnn.pad_sequence(chunk_list, batch_first=True).transpose(1, 2)
         feature_lens_after_cnn = _get_feat_extract_output_lengths(chunk_lengths, self.n_window_infer)
-        padded_mask_after_cnn = nn.utils.rnn.pad_sequence(
-            [torch.ones(length, dtype=torch.bool, device=padded_feature.device) for length in feature_lens_after_cnn],
-            batch_first=True,
+        max_seqlen = int(feature_lens_after_cnn.max())
+        padded_mask_after_cnn = (
+            torch.arange(max_seqlen, device=padded_feature.device).unsqueeze(0)
+            < feature_lens_after_cnn.unsqueeze(1)
         )
         padded_feature = padded_feature.unsqueeze(1)
         # Split to chunk to avoid OOM during convolution
@@ -188,24 +224,21 @@ class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
         cu_seqlens = torch.tensor(cu_chunk_lens, device=aftercnn_lens.device).cumsum(-1, dtype=torch.int32)
         """
 
-        cu_seqlens = [0]
-        for mask in padded_mask_after_cnn:
-            cu_seqlens.append(mask.sum().item())
-        cu_seqlens = torch.tensor(cu_seqlens, device=hidden_states.device).cumsum(0, dtype=torch.int32)
-
-        #attention_mask = self._prepare_attention_mask(padded_embed, cu_seqlens)
-
-        # ===================== 生成 4D attention_mask（你要传的） =====================
-        total_seq_len = hidden_states.shape[0]
-        attention_mask = self._prepare_attention_mask_from_pad_mask(
-            total_seq_len, cu_seqlens, hidden_states.dtype, hidden_states.device
-        )
+        cu_seqlens = F.pad(feature_lens_after_cnn.cumsum(0), (1, 0)).to(torch.int32)
+        if self.use_flash_attention:
+            attention_kwargs = {"max_seqlen": max_seqlen}
+        else:
+            attention_kwargs = {
+                "attention_mask": self._prepare_attention_mask_from_pad_mask(
+                    hidden_states.shape[0], cu_seqlens, hidden_states.dtype, hidden_states.device
+                )
+            }
 
         for encoder_layer in self.layers:
             layer_outputs = encoder_layer(
                 hidden_states,
                 cu_seqlens,
-                attention_mask=attention_mask
+                **attention_kwargs,
             )
             hidden_states = layer_outputs[0]
 

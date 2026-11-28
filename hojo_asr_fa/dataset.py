@@ -17,12 +17,16 @@
 """Inference datapipes: wav path lists or scp (utterance_id<TAB>path)."""
 
 import io
+import json
 import os
-import soundfile as sf
-import numpy as np
+import queue
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from typing import List, Optional, Tuple, Union
+from typing import Iterator, List, Optional, Sequence, Tuple, Union
 
+import numpy as np
+import soundfile as sf
 import torch
 import torchaudio
 from torch.nn.utils.rnn import pad_sequence
@@ -51,6 +55,7 @@ def padding_for_batch(samples: List[dict]) -> dict:
     )
     feats_sorted = [samples[i]["feat"] for i in order]
     keys_sorted = [samples[i]["key"] for i in order]
+    audio_seconds = float(sum(samples[i].get("duration", 0.0) for i in order))
     original_index = order.tolist()
     padded = pad_sequence(feats_sorted, batch_first=True, padding_value=0)
     return {
@@ -58,6 +63,7 @@ def padding_for_batch(samples: List[dict]) -> dict:
         "spectrogram": padded,
         "spectrogram_lens": lengths,
         "original_index": original_index,
+        "audio_seconds": audio_seconds,
     }
 
 
@@ -76,7 +82,8 @@ def _load_wav_path_to_sample(
         waveform, sr = torchaudio.load(buf)
     if waveform.size(0) != 1:
         waveform = waveform[0:1, :]
-    num_frames = waveform.size(1) / sr * 100
+    duration = waveform.size(1) / float(sr)
+    num_frames = duration * 100
     if num_frames < min_audio_len or num_frames > max_audio_len:
         return None
     if sr != sample_rate:
@@ -90,9 +97,15 @@ def _load_wav_path_to_sample(
         sampling_rate=sr,
         return_tensors="pt",
         padding=False,
+        truncation=False,
     ).input_features
     feat = feats.squeeze(0).transpose(0, 1)
-    return {"key": utterance_id, "feat": feat, "audio_path": wav_bytes}
+    # Do not keep raw wav bytes here: prefetch keeps several batches in flight.
+    return {
+        "key": utterance_id,
+        "feat": feat,
+        "duration": duration,
+    }
 
 
 def _load_wav_bytes_to_sample(
@@ -109,9 +122,10 @@ def _load_wav_bytes_to_sample(
 
     if waveform.size(0) != 1:
         waveform = waveform[0:1, :]
-    num_frames = waveform.size(1) / sr * 100
-    #if num_frames < min_audio_len or num_frames > max_audio_len:
-    #    return None
+    duration = waveform.size(1) / float(sr)
+    # num_frames = duration * 100
+    # if num_frames < min_audio_len or num_frames > max_audio_len:
+    #     return None
 
     if sr != sample_rate:
         waveform = torchaudio.transforms.Resample(
@@ -124,9 +138,14 @@ def _load_wav_bytes_to_sample(
         sampling_rate=sample_rate,
         return_tensors="pt",
         padding=False,
+        truncation=False,
     ).input_features
     feat = feats.squeeze(0).transpose(0, 1)
-    return {"key": utterance_id, "feat": feat, "audio_path": wav_bytes}
+    return {
+        "key": utterance_id,
+        "feat": feat,
+        "duration": duration,
+    }
 
 
 def _first_meaningful_scp_line(scp_path: str) -> Optional[str]:
@@ -224,7 +243,7 @@ class WavListDatasetSource(IterDataPipe):
 
 
 class ScpListDatasetSource(IterDataPipe):
-    """Scp file: each line ``wav_id<TAB>wav_path``; ``key`` is wav_id."""
+    """Scp file: each line ``wav_id<TAB>wav_path`` or a jsonl row; ``key`` is wav_id."""
 
     def __init__(
         self,
@@ -239,16 +258,7 @@ class ScpListDatasetSource(IterDataPipe):
         self.sample_rate = sample_rate
         self.max_audio_len = max_audio_len
         self.min_audio_len = min_audio_len
-        self.records: List[Tuple[str, str]] = []
-        with open(scp_path, "r", encoding="utf-8", errors="replace") as f:
-            for raw in f:
-                line = raw.strip()
-                if not line or line.startswith("#") or "\t" not in line:
-                    continue
-                utt_id, wav_path = line.split("\t", 1)
-                utt_id, wav_path = utt_id.strip(), wav_path.strip()
-                if utt_id and wav_path:
-                    self.records.append((utt_id, wav_path))
+        self.records = _parse_scp_records(scp_path)
 
     def __iter__(self):
         for utt_id, wav_path in self.records:
@@ -306,6 +316,179 @@ def numpy_list_to_bytes_list(numpy_list: list[np.ndarray], sr: int = 16000) -> l
     return bytes_list
 
 
+def _parse_scp_records(scp_path: str) -> List[Tuple[str, str]]:
+    """Read ``id<TAB>path`` lines or jsonl rows with ``key`` and ``wav`` (or ``path``)."""
+    records: List[Tuple[str, str]] = []
+    with open(scp_path, "r", encoding="utf-8", errors="replace") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if line.startswith("{"):
+                row = json.loads(line)
+                utt_id, wav_path = str(row["key"]), str(row.get("wav") or row["path"])
+            elif not line or line.startswith("#") or "\t" not in line:
+                continue
+            else:
+                utt_id, wav_path = line.split("\t", 1)
+            utt_id, wav_path = utt_id.strip(), wav_path.strip()
+            if utt_id and wav_path:
+                records.append((utt_id, wav_path))
+    return records
+
+
+def audio_input_to_path_records(
+    audio_input: Union[str, List[str]],
+) -> Tuple[List[Tuple[str, str]], str]:
+    """Resolve wav/scp input into ``[(utt_id, wav_path), ...]`` plus source kind."""
+    paths_or_scp, kind = resolve_infer_audio_input(audio_input)
+    if kind == "scp":
+        return _parse_scp_records(paths_or_scp), kind
+    if kind != "wav":
+        raise TypeError(f"path records only support wav/scp input, got {kind}")
+    paths = [paths_or_scp] if isinstance(paths_or_scp, str) else list(paths_or_scp)
+    records = [
+        (os.path.splitext(os.path.basename(path))[0], path) for path in paths
+    ]
+    return records, kind
+
+
+def audio_input_to_items(
+    audio_input: Union[str, List[str], List[bytes], List[np.ndarray]],
+) -> Tuple[List[Tuple[str, Union[str, bytes]]], str]:
+    """Resolve any inference input into ``[(utt_id, wav path or audio bytes), ...]`` plus kind.
+
+    Keys match the DataPipe sources: wav basename, scp id, or ``sample_{idx}``.
+    """
+    data, kind = resolve_infer_audio_input(audio_input)
+    if kind == "numpy":
+        data = numpy_list_to_bytes_list(data, sr=16000)
+    if kind in ("bytes", "numpy"):
+        return [(f"sample_{idx}", wav_bytes) for idx, wav_bytes in enumerate(data)], kind
+    return audio_input_to_path_records(audio_input)
+
+
+def _load_path_records(
+    records: Sequence[Tuple[str, str]],
+    feat_extractor: WhisperFeatureExtractor,
+    sample_rate: int,
+    max_audio_len: int,
+    min_audio_len: int,
+    num_workers: int,
+) -> List[dict]:
+    """Load and extract features for one micro-batch. Threads overlap disk + CPU work."""
+    if not records:
+        return []
+    workers = max(1, int(num_workers))
+
+    def _one(record: Tuple[str, str]) -> Optional[dict]:
+        utt_id, wav_path = record
+        return _load_wav_path_to_sample(
+            wav_path,
+            utt_id,
+            feat_extractor,
+            sample_rate,
+            max_audio_len,
+            min_audio_len,
+        )
+
+    if workers == 1 or len(records) == 1:
+        samples = [_one(record) for record in records]
+    else:
+        with ThreadPoolExecutor(max_workers=min(workers, len(records))) as pool:
+            samples = list(pool.map(_one, records))
+    return [sample for sample in samples if sample is not None]
+
+
+class PrefetchBatchLoader:
+    """Build padded batches ahead of the GPU consumer.
+
+    * ``num_workers``: threads used to load/extract utterances inside one batch.
+    * ``prefetch_batches``: how many finished batches to keep queued for the GPU.
+    """
+
+    def __init__(
+        self,
+        records: Sequence[Tuple[str, str]],
+        feat_extractor: WhisperFeatureExtractor,
+        batch_size: int,
+        num_workers: int = 8,
+        prefetch_batches: int = 2,
+        sample_rate: int = 16000,
+        max_audio_len: int = 30000,
+        min_audio_len: int = 0,
+    ) -> None:
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1")
+        if prefetch_batches < 1:
+            raise ValueError("prefetch_batches must be >= 1")
+        self.records = list(records)
+        self.feat_extractor = feat_extractor
+        self.batch_size = int(batch_size)
+        self.num_workers = max(1, int(num_workers))
+        self.prefetch_batches = int(prefetch_batches)
+        self.sample_rate = sample_rate
+        self.max_audio_len = max_audio_len
+        self.min_audio_len = min_audio_len
+
+    def __len__(self) -> int:
+        return (len(self.records) + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self) -> Iterator[dict]:
+        done = object()
+        pending: queue.Queue = queue.Queue(maxsize=self.prefetch_batches)
+        error_box: List[BaseException] = []
+
+        def _producer() -> None:
+            try:
+                for start in range(0, len(self.records), self.batch_size):
+                    chunk = self.records[start : start + self.batch_size]
+                    samples = _load_path_records(
+                        chunk,
+                        self.feat_extractor,
+                        self.sample_rate,
+                        self.max_audio_len,
+                        self.min_audio_len,
+                        self.num_workers,
+                    )
+                    if samples:
+                        pending.put(padding_for_batch(samples))
+            except BaseException as exc:  # noqa: BLE001 - surface to consumer
+                error_box.append(exc)
+            finally:
+                pending.put(done)
+
+        thread = threading.Thread(target=_producer, name="asr-prefetch", daemon=True)
+        thread.start()
+        try:
+            while True:
+                item = pending.get()
+                if item is done:
+                    break
+                yield item
+        finally:
+            thread.join()
+        if error_box:
+            raise error_box[0]
+
+
+def infer_prefetch_loader(
+    audio_input: Union[str, List[str]],
+    feat_extractor: WhisperFeatureExtractor,
+    batch_size: int = 1,
+    num_workers: int = 8,
+    prefetch_batches: int = 2,
+) -> Tuple[PrefetchBatchLoader, str]:
+    """Preferred inference loader: parallel wav read + Whisper feats, with batch prefetch."""
+    records, kind = audio_input_to_path_records(audio_input)
+    loader = PrefetchBatchLoader(
+        records,
+        feat_extractor,
+        batch_size=batch_size,
+        num_workers=num_workers,
+        prefetch_batches=prefetch_batches,
+    )
+    return loader, kind
+
+
 def infer_datapipe(
     audio_input: Union[str, List[str], List[np.ndarray]],
     feat_extractor: WhisperFeatureExtractor,
@@ -315,6 +498,9 @@ def infer_datapipe(
     """Pick ``WavListDatasetSource`` or ``ScpListDatasetSource`` from input, then batch.
 
     Returns (batched pipe, ``'wav'`` | ``'scp'``).
+
+    ``num_workers`` is accepted for API compatibility; use ``infer_prefetch_loader``
+    for threaded load + prefetch.
     """
     del num_workers
     paths_or_scp, kind = resolve_infer_audio_input(audio_input)
@@ -327,6 +513,6 @@ def infer_datapipe(
         src = AudioBytesDatasetSource(bytes_list, feat_extractor)
     else:
         src = WavListDatasetSource(paths_or_scp, feat_extractor)
-    
+
     wrapper = partial(padding_for_batch)
     return src.batch(batch_size, wrapper_class=wrapper, drop_last=False), kind

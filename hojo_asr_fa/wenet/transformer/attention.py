@@ -21,7 +21,7 @@ from typing import Optional, Tuple
 import torch
 from torch import nn
 
-from hojo_asr.wenet.utils.rope_utils import llama_apply_rotary_emb
+from hojo_asr_fa.wenet.utils.rope_utils import llama_apply_rotary_emb
 
 
 class MultiHeadedAttention(nn.Module):
