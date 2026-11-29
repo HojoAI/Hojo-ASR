@@ -8,6 +8,8 @@ Hojo-ASR-V1.5 is a high-performance conversational speech recognition model powe
 
 Optimized with multi-stage modular training and reinforcement learning, the model specializes in complex real-world scenarios including noisy environments, informal pronunciation, oral correction and Chinese-English code-switching. It currently supports accurate recognition of Mandarin, English, Cantonese, and Sichuan dialect, delivering balanced accuracy and inference efficiency for industrial deployment.
 
+Compared with V1, Hojo-ASR-V1.5 incorporates more English training data and a refined reinforcement learning training process to improve overall speech recognition performance, alongside substantial inference speed optimizations.
+
 ## Quickstart
 
 ### Environment Setup
