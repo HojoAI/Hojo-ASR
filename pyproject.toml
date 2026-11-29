@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hojo_asr_fa"
-version = "0.1.1"
+version = "0.1.2"
 description = "HOJO ASR inference library accelerated with Flash Attention"
 
 readme = "README.md"
@@ -24,7 +24,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "flash-attn>=2.8.3.post1,<2.9",
+    "flash-attn>=2.8.3,<2.9",
     "huggingface_hub>=0.36.2,<1.0",
     "numpy>=2.2.6,<3.0",
     "omegaconf>=2.3.0,<3.0",

@@ -1,6 +1,6 @@
 # Legacy dependency list. Prefer: pip install -e .
 # Dependencies are defined in pyproject.toml.
-flash-attn>=2.8.3.post1,<2.9
+flash-attn>=2.8.3,<2.9
 huggingface_hub>=0.36.2,<1.0
 numpy>=2.2.6,<3.0
 omegaconf>=2.3.0,<3.0

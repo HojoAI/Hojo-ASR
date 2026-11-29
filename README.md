@@ -1,4 +1,3 @@
-
 # Hojo-ASR-V1.5
 
 ## Overview
@@ -27,7 +26,7 @@ Install CUDA-enabled PyTorch and TorchAudio before Flash Attention and the infer
 ```bash
 pip install "torch>=2.9.1,<2.10" "torchaudio>=2.9.1,<2.10" --index-url https://download.pytorch.org/whl/cu128
 pip install "setuptools>=77.0.0" wheel packaging ninja
-MAX_JOBS=1 NVCC_THREADS=1 pip install "flash-attn>=2.8.3.post1,<2.9" --no-build-isolation
+MAX_JOBS=1 NVCC_THREADS=1 pip install "flash-attn>=2.8.3,<2.9" --no-build-isolation
 pip install -U hojo_asr_fa
 ```
 
@@ -66,22 +65,21 @@ for val in res:
     print("key :", val["key"], " text :", val["text"])
 ```
 
-
 ## Evaluation
 
 ASR Benchmarks on Public English Datasets (WER ↓)
 
 |       Dataset       | Hojo-ASR-V1.5 |
 | :------------------: | :-----------: |
-|     AMI-Cleaned     |     7.27     |
-|  Earnings22-Cleaned  |     6.09     |
-|  Gigaspeech-Cleaned  |      7.4      |
+|     AMI-Cleaned     |     7.25     |
+|  Earnings22-Cleaned  |     6.06     |
+|  Gigaspeech-Cleaned  |     7.40     |
 |  LibriSpeech Clean  |     1.15     |
-|  LibriSpeech Other  |      2.6      |
-|      SPGISpeech      |      1.7      |
-|       URGENT24       |     9.86     |
-| Voice Arena Monsoon |     3.53     |
-| Voxpopuli-AA-Cleaned |     2.04     |
+|  LibriSpeech Other  |     2.60     |
+|      SPGISpeech      |     1.71     |
+|       URGENT24       |     9.89     |
+| Voice Arena Monsoon |     3.50     |
+| Voxpopuli-AA-Cleaned |     2.09     |
 
 ## Roadmap
 
@@ -91,17 +89,20 @@ ASR Benchmarks on Public English Datasets (WER ↓)
 - [X] release Hojo-ASR-V1.5 model and inference engine
 
 ## Commercial Support
+
 We offer commercial support for teams integrating Hojo ASR into their products. This includes integration assistance, custom voice development, and enterprise licensing.
 
 Contact us or email developer@hojoai.com to discuss your requirements.
-  
+
 ## Credits
+
 Thanks to the following open-source works:
+
 - [Qwen](https://huggingface.co/Qwen)
 - [WeNet](https://github.com/wenet-e2e/wenet)
 - [WenetSpeech-Yue](https://github.com/ASLP-lab/WenetSpeech-Yue)
 - [WenetSpeech-Chuan](https://github.com/ASLP-lab/WenetSpeech-Chuan)
 
-
 ## Licence
+
 This project is open-sourced under the [Apache 2.0 License](LICENSE.txt), which can be freely used for academic research, personal projects, and commercial secondary development.
