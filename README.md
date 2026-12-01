@@ -73,15 +73,15 @@ ASR Benchmarks on Public English Datasets (WER ↓)
 
 |       Dataset       | Hojo-ASR-V1.5 |
 | :------------------: | :-----------: |
-|     AMI-Cleaned     |     7.25     |
-|  Earnings22-Cleaned  |     6.06     |
-|  Gigaspeech-Cleaned  |     7.40     |
+|     AMI-Cleaned     |     7.26     |
+|  Earnings22-Cleaned  |     5.90     |
+|  Gigaspeech-Cleaned  |     7.33     |
 |  LibriSpeech Clean  |     1.15     |
-|  LibriSpeech Other  |     2.60     |
-|      SPGISpeech      |     1.71     |
+|  LibriSpeech Other  |     2.62     |
+|      SPGISpeech      |     1.70     |
 |       URGENT24       |     9.89     |
-| Voice Arena Monsoon |     3.50     |
-| Voxpopuli-AA-Cleaned |     2.09     |
+| Voice Arena Monsoon |     3.47     |
+| Voxpopuli-AA-Cleaned |     2.03     |
 
 ## Roadmap
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hojo_asr_fa"
-version = "0.1.2"
+version = "0.1.4"
 description = "HOJO ASR inference library accelerated with Flash Attention"
 
 readme = "README.md"

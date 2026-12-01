@@ -734,9 +734,36 @@ class HOJO_ASR(nn.Module):
         self._finish_load(device)
         logging.info("Training checkpoints loaded on %s", resolve_device(device))
 
+    def _share_decoder_embeddings(self) -> None:
+        """Restore weight sharing lost by assign=True, only for identical weights."""
+        decoder = self.decoder_model
+        if not getattr(decoder.config, "tie_word_embeddings", False):
+            return
+        input_embeddings = decoder.get_input_embeddings()
+        output_embeddings = decoder.get_output_embeddings()
+        if input_embeddings is None or output_embeddings is None:
+            return
+        input_weight = input_embeddings.weight
+        output_weight = output_embeddings.weight
+        if input_weight is output_weight:
+            return
+        if (
+            input_weight.shape != output_weight.shape
+            or input_weight.dtype != output_weight.dtype
+            or input_weight.device != output_weight.device
+            or input_weight.is_meta
+            or output_weight.is_meta
+            or not torch.equal(input_weight, output_weight)
+        ):
+            logging.warning("Decoder embedding weights differ; keeping them independent.")
+            return
+        output_embeddings.weight = input_weight
+        logging.info("Shared identical decoder input and output embedding weights.")
+
     def _finish_load(self, device: int) -> None:
         """Common tail of every weight loader: rebuild RoPE buffers, move to device, eval."""
         self._revive_meta_buffers()
+        self._share_decoder_embeddings()
         torch_device = resolve_device(device)
         self.to(torch_device)
         for module in self.modules():
