@@ -90,6 +90,10 @@ ASR Benchmarks on Public English Datasets (WER ↓)
 - [X] support multi-lingual and multi-dialect ([Hojo-ASR-Multi-V1](https://huggingface.co/HojoAI/Hojo-ASR-Multi-V1))
 - [X] release Hojo-ASR-V1.5 model and inference engine
 
+## Technical report
+
+[Hojo-ASR Technical Report (arXiv PDF)](https://arxiv.org/pdf/2612.19049)
+
 ## Commercial Support
 
 We offer commercial support for teams integrating Hojo ASR into their products. This includes integration assistance, custom voice development, and enterprise licensing.
