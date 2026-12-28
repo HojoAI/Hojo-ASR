@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hojo_asr_fa"
-version = "0.1.4"
+version = "0.2.0"
 description = "HOJO ASR inference library accelerated with Flash Attention"
 
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 authors = [{ name = "HojoAI" , email = "develop@hojoai.com"}]
 keywords = ["asr", "speech-recognition", "wenet", "transformers"]

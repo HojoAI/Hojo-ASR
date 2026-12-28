@@ -51,6 +51,8 @@ class PromptBuilder:
             bos, bot = embed(ids).to(dtype)
         self.bos = bos.unsqueeze(0)
         self.bot = bot.unsqueeze(0)
+        delta = frontend.clean_bot_delta
+        self.clean_bot = None if delta is None else self.bot + delta.to(dtype)
         self.events: list = []
 
     def timings_ms(self) -> tuple[float, float]:
@@ -69,7 +71,10 @@ class PromptBuilder:
         prompts = []
         for row, (record, length) in enumerate(zip(batch["records"], valid)):
             body = speech[row, : int(length)].to(self.dtype)
-            prompts.append((record, torch.cat((self.bos, body, self.bot), dim=0)))
+            bot = self.clean_bot if record.transcript_mode else self.bot
+            if bot is None:
+                raise ValueError("Clean mode requires a dual-mode Decoder")
+            prompts.append((record, torch.cat((self.bos, body, bot), dim=0)))
         return prompts
 
 

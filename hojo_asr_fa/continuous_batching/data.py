@@ -20,6 +20,8 @@ import torch
 import torchaudio
 from torch.nn.utils.rnn import pad_sequence
 
+from hojo_asr_fa.dataset import check_mode
+
 SAMPLE_RATE = 16000
 MAX_AUDIO_FRAMES = 10000  # 帧移 10 ms；与 dist_env / test_greenbox filter max_length 一致
 
@@ -39,6 +41,10 @@ class Record:
     index: int
     key: str
     wav: str | bytes  # file path, or encoded audio bytes
+    transcript_mode: int = 0
+
+    def __post_init__(self):
+        self.transcript_mode = check_mode(self.transcript_mode)
 
 
 def _audio_source(wav: str | bytes):
@@ -53,8 +59,10 @@ def load_audio_list(path: str) -> list[Record]:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
+            mode = 0
             if line.startswith("{"):
                 item = json.loads(line)
+                mode = item.get("transcript_mode", 0)
                 wav = item.get("wav")
                 if not isinstance(wav, str) or not wav:
                     raise ValueError(f"{path}:{line_number} has no wav path")
@@ -64,7 +72,7 @@ def load_audio_list(path: str) -> list[Record]:
             else:
                 wav = line
                 key = _strip_audio_ext(os.path.basename(wav))
-            records.append(Record(len(records), str(key), wav))
+            records.append(Record(len(records), str(key), wav, mode))
     return records
 
 

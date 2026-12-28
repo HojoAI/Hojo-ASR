@@ -36,14 +36,14 @@ from torch.utils.data import DataLoader
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 from transformers import StoppingCriteria, StoppingCriteriaList
 from transformers import WhisperFeatureExtractor
-from hojo_asr_fa.wenet.transformer.convolution import ConvolutionModule
+from hojo_asr_fa.checkpoint import merge_state
 from hojo_asr_fa.wenet.transformer.encoder import ConformerEncoder
 
 from hojo_asr_fa.qwen3_omni_audioencoder import (
     ModifyQwen3OmniMoeAudioEncoder,
     _get_feat_extract_output_lengths,
 )
-from hojo_asr_fa.dataset import audio_input_to_items, infer_datapipe
+from hojo_asr_fa.dataset import InferenceItems, inference_items, padding_for_batch
 from hojo_asr_fa.utils import prepare_sample
 from hojo_asr_fa.hf_hub_loader import load_model as load_model_assets
 from hojo_asr_fa.hf_hub_loader import resolve_bundle_subpath
@@ -167,7 +167,7 @@ class HOJO_ASR(nn.Module):
         if self.sync_timing or self.device.type != "cuda":
             return self._tic()
         event = torch.cuda.Event(enable_timing=True)
-        event.record()
+        event.record(torch.cuda.current_stream(self.device))
         return event
 
     @staticmethod
@@ -238,7 +238,10 @@ class HOJO_ASR(nn.Module):
         llm_num_param = sum([p.numel() for p in self.decoder_model.parameters()])
         num_param += llm_num_param
         # logging.info("llm_num_param: {:.3f} M".format(llm_num_param / 1024 /1024))
-        self.decoder_model.resize_token_embeddings(len(self.tokenizer)) 
+        self.decoder_model.resize_token_embeddings(len(self.tokenizer))
+        self.register_buffer("clean_bot_delta", None)
+        if self.config.model.get("transcript_mode_enabled", False):
+            self.clean_bot_delta = torch.zeros(llama_config.hidden_size, dtype=torch.float32)
         
         # Same windows as the official Qwen3 Omni encoder + FA2 (outputs match
         # bit for bit), but calls flash_attn_varlen_func directly.
@@ -318,20 +321,12 @@ class HOJO_ASR(nn.Module):
             t_adp = self._mark()
 
             # cuDNN (torch 2.9) builds a new conv plan (~250 ms) for every unseen
-            # length, so pad time to a few fixed buckets. The conv modules zero
-            # frames past ``time_limit``; attention masks them by length.
+            # length, so pad time to a few fixed buckets. Mask per utterance inside Conformer.
             step = int(self.adapter_len_bucket or 0)
             bucket = -(-max_T // step) * step if step > 0 else max_T
             if bucket > max_T:
                 speech_embeddings = F.pad(speech_embeddings, (0, 0, 0, bucket - max_T))
-            conv_modules = [m for m in self.bottleneck.modules() if isinstance(m, ConvolutionModule)]
-            for module in conv_modules:
-                module.time_limit = max_T
-            try:
-                speech_embeddings, attn = self.bottleneck(speech_embeddings, length_for_adapter)
-            finally:
-                for module in conv_modules:
-                    module.time_limit = None
+            speech_embeddings, attn = self.bottleneck(speech_embeddings, length_for_adapter)
             speech_embeddings = self.ln_speech(speech_embeddings[:, :max_T])
             attn = attn[:, :, :max_T].squeeze(1)
             t_end = self._mark()
@@ -373,7 +368,14 @@ class HOJO_ASR(nn.Module):
             * self.bot_token_id
         )
         bot_embeds = self.decoder_model.model.embed_tokens(bot_ids)
-
+        mode = batch.get("transcript_mode")
+        if mode is not None:
+            if self.clean_bot_delta is None:
+                if mode.any():
+                    raise ValueError("Clean mode requires a dual-mode Decoder")
+            else:
+                delta = mode.reshape(batch_size, 1, 1).float() * self.clean_bot_delta
+                bot_embeds = bot_embeds + delta.to(bot_embeds.dtype)
 
         inputs_embeds = torch.cat([bos_embeds, speech_embeddings,bot_embeds], dim=1)
         attention_mask = torch.cat([bos_column, speech_attn, bos_column], dim=1)
@@ -466,11 +468,15 @@ class HOJO_ASR(nn.Module):
         seed: int = 777,
         batch_size: int = 1,
         cuda_enabled: bool = True,
+        transcript_mode: int | list[int] | tuple[int, ...] | None = None,
     ) -> List[Dict[str, str]]:
         """Transcribe ``audio_input``; returns ``[{"key": ..., "text": ...}]`` in input order.
 
         ``audio_input`` is one wav path, an scp file (``id<TAB>path`` lines or jsonl), or
         a list of wav paths, encoded audio bytes, or 16 kHz numpy arrays.
+
+        transcript_mode: 0 for ordinary, 1 for Clean, or one value per utterance.
+        Omit to use each JSONL row's transcript_mode (defaults to 0).
 
         On CUDA without sampling this runs the continuous batching engine: ``batch_size``
         utterances go through the encoder and adapter together, while up to
@@ -481,6 +487,17 @@ class HOJO_ASR(nn.Module):
         ``cuda_enabled=False``, a CPU model, or ``do_sample`` in the generate config use
         HF ``generate`` in micro-batches of ``batch_size``; ``seed`` only matters there.
         """
+        items, source_kind = inference_items(audio_input, transcript_mode)
+        if not items:
+            return []
+        if self.clean_bot_delta is None and any(mode for _, _, mode in items):
+            raise ValueError("Clean mode requires a dual-mode Decoder")
+        # Events, graph capture, warmup and fallback must share the model's device.
+        context = torch.cuda.device(self.device) if self.device.type == "cuda" else contextlib.nullcontext()
+        with context:
+            return self._transcribe(items, source_kind, seed, max(1, int(batch_size)), cuda_enabled)
+
+    def _transcribe(self, items, source_kind, seed, batch_size, cuda_enabled):
         use_engine = (
             cuda_enabled
             and self.device.type == "cuda"
@@ -488,18 +505,14 @@ class HOJO_ASR(nn.Module):
         )
         if not use_engine:
             return self._run_infer_generate(
-                audio_input, seed=seed, batch_size=batch_size, cuda_enabled=cuda_enabled
+                items, seed=seed, batch_size=batch_size
             )
 
         from hojo_asr_fa.continuous_batching import Record, log_timing, transcribe
 
-        items, source_kind = audio_input_to_items(audio_input)
-        records = [Record(index, key, wav) for index, (key, wav) in enumerate(items)]
-        if not records:
-            return []
+        records = [Record(index, key, wav, mode) for index, (key, wav, mode) in enumerate(items)]
         logging.info("Dataset input type is %s, continuous batching", source_kind)
         engine = self.continuous_engine()
-        batch_size = max(1, int(batch_size))
         self.warmup_frontend(batch_size)
 
         self.eval()
@@ -534,10 +547,7 @@ class HOJO_ASR(nn.Module):
                 len(stats["skipped"]),
             )
             for index in stats["skipped"]:
-                record = records[index]
-                fallback = self._run_infer_generate(
-                    [record.wav], seed=seed, batch_size=1, cuda_enabled=cuda_enabled
-                )
+                fallback = self._run_infer_generate([items[index]], seed=seed, batch_size=1)
                 if fallback:
                     results[index]["text"] = fallback[0]["text"]
                 for name in totals_ms:
@@ -571,31 +581,16 @@ class HOJO_ASR(nn.Module):
             # audio_seconds,
         # )
 
-    def _run_infer_generate(
-        self,
-        audio_input: Union[str, Sequence[str]],
-        *,
-        seed: int = 777,
-        batch_size: int = 1,
-        cuda_enabled: bool = True,
-    ) -> List[Dict[str, str]]:
-        """Run DataPipe + DataLoader; decode every micro-batch (up to ``batch_size`` utterances).
-
-        Pass a list of wav paths and set ``batch_size`` to batch them. Single-utterance
-        inference uses ``batch_size=1`` or a one-element list. The DataPipe uses
-        ``drop_last=False``, so the last chunk may be smaller than ``batch_size``.
-
-        Returns ``[{"key": ..., "text": ...}, ...]`` in the same order as ``audio_input``.
-        """
+    def _run_infer_generate(self, items, *, seed: int, batch_size: int) -> List[Dict[str, str]]:
+        """Decode resolved (key, wav, mode) items in micro-batches, restoring input order."""
         generation_config = self.config.generate
-        datapipe, source_kind = infer_datapipe(
-            audio_input, self.feat_extractor, batch_size=batch_size
+        datapipe = InferenceItems(items, self.feat_extractor).batch(
+            batch_size, wrapper_class=padding_for_batch, drop_last=False
         )
-        total = 1 if isinstance(audio_input, str) else len(audio_input)
+        total = len(items)
         num_batches = (total + batch_size - 1) // batch_size
         logging.info(
-            "Dataset pipeline type is %s, %d utterances, %d batches (batch size %d)",
-            source_kind,
+            "HF inference, %d utterances, %d batches (batch size %d)",
             total,
             num_batches,
             batch_size,
@@ -613,7 +608,7 @@ class HOJO_ASR(nn.Module):
             for batch_index, batch in enumerate(loader, start=1):
                 audio_seconds += float(batch.get("audio_seconds", 0.0))
                 batch_data = prepare_sample(
-                    batch, cuda_enabled=cuda_enabled, device=self.device
+                    batch, cuda_enabled=self.device.type == "cuda", device=self.device
                 )
                 n = batch_data["spectrogram"].shape[0]
                 # logging.info("Decoding batch size: %s", n)
@@ -688,7 +683,7 @@ class HOJO_ASR(nn.Module):
         model = cls(base_folder=assets.base_folder, config=cfg.config)
 
         state = load_file(assets.safetensors_path)
-        model.load_state_dict(state, strict=True, assign=True)
+        model._load_inference_state(state)
         del state
         model._finish_load(device)
         return model
@@ -715,24 +710,28 @@ class HOJO_ASR(nn.Module):
         if not isinstance(decoder_obj, dict) or "model" not in decoder_obj:
             raise KeyError(f"Decoder checkpoint has no 'model' key: {decoder_ckpt}")
 
-        state = dict(encoder_obj["model"])
-        for key, value in decoder_obj["model"].items():
-            state[key.replace("llama_model.", "decoder_model.", 1)] = value
+        state = merge_state(encoder_obj["model"], decoder_obj["model"])
         del encoder_obj, decoder_obj
-
-        incompatible = self.load_state_dict(state, strict=False, assign=True)
-        missing = list(incompatible.missing_keys)
-        unexpected = list(incompatible.unexpected_keys)
-        if unexpected:
-            logging.warning("Unexpected checkpoint keys (%d): %s", len(unexpected), unexpected[:20])
-        if missing:
-            raise RuntimeError(
-                "Checkpoint did not cover %d parameters, first keys: %s"
-                % (len(missing), missing[:20])
-            )
+        self._load_inference_state(state)
         del state
         self._finish_load(device)
         logging.info("Training checkpoints loaded on %s", resolve_device(device))
+
+    def _load_inference_state(self, state: dict) -> None:
+        delta = state.get("clean_bot_delta")
+        if delta is not None:
+            width = self.decoder_model.config.hidden_size
+            if delta.dtype != torch.float32 or delta.shape != (width,):
+                raise ValueError(f"Expected FP32 clean_bot_delta of shape ({width},)")
+            self.clean_bot_delta = torch.empty_like(delta)
+        elif self.config.model.get("transcript_mode_enabled", False):
+            raise ValueError("Dual-mode model is missing clean_bot_delta")
+        else:
+            self.clean_bot_delta = None
+        self.load_state_dict(state, strict=True, assign=True)
+        # assign=True retains checkpoint dtypes even for a BF16 decoder constructor.
+        self.decoder_model.bfloat16()
+        self._continuous_engine = None
 
     def _share_decoder_embeddings(self) -> None:
         """Restore weight sharing lost by assign=True, only for identical weights."""

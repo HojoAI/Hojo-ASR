@@ -289,7 +289,10 @@ class ContinuousBeamEngine:
         self.logits.copy_(F.linear(h, self.lm_head.weight))
 
     def _capture(self) -> None:
-        torch.cuda.set_device(self.device)
+        with torch.cuda.device(self.device):
+            self._capture_on_device()
+
+    def _capture_on_device(self) -> None:
         self.tokens.zero_()
         self.position.zero_()
         self.cache_seqlens.zero_()
@@ -304,7 +307,7 @@ class ContinuousBeamEngine:
                     self._forward_decode()
             torch.cuda.current_stream(self.device).wait_stream(warmup)
             self.graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(self.graph):
+            with torch.cuda.graph(self.graph, stream=warmup):
                 self._forward_decode()
         torch.cuda.synchronize(self.device)
 

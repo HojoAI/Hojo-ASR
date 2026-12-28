@@ -60,6 +60,7 @@ def padding_for_batch(samples: List[dict]) -> dict:
     padded = pad_sequence(feats_sorted, batch_first=True, padding_value=0)
     return {
         "id": keys_sorted,
+        "transcript_mode": torch.tensor([samples[i].get("transcript_mode", 0) for i in order]),
         "spectrogram": padded,
         "spectrogram_lens": lengths,
         "original_index": original_index,
@@ -173,11 +174,11 @@ _AUDIO_EXTENSIONS_EXCLUDED_FROM_SCP_SNIFF = (
 
 
 def is_scp_input(path: str) -> bool:
-    """True if path is an existing scp list file (.scp suffix or first line id\\tpath)."""
+    """Recognize SCP/JSONL files and tab-separated lists without a standard suffix."""
     if not isinstance(path, str) or not os.path.isfile(path):
         return False
     lower = path.lower()
-    if lower.endswith(".scp"):
+    if lower.endswith((".scp", ".jsonl")):
         return True
     if lower.endswith(_AUDIO_EXTENSIONS_EXCLUDED_FROM_SCP_SNIFF):
         return False
@@ -258,10 +259,10 @@ class ScpListDatasetSource(IterDataPipe):
         self.sample_rate = sample_rate
         self.max_audio_len = max_audio_len
         self.min_audio_len = min_audio_len
-        self.records = _parse_scp_records(scp_path)
+        self.records = _parse_scp_rows(scp_path)
 
     def __iter__(self):
-        for utt_id, wav_path in self.records:
+        for utt_id, wav_path, mode in self.records:
             sample = _load_wav_path_to_sample(
                 wav_path,
                 utt_id,
@@ -271,6 +272,7 @@ class ScpListDatasetSource(IterDataPipe):
                 self.min_audio_len,
             )
             if sample is not None:
+                sample["transcript_mode"] = mode
                 yield sample
 
 
@@ -316,22 +318,29 @@ def numpy_list_to_bytes_list(numpy_list: list[np.ndarray], sr: int = 16000) -> l
     return bytes_list
 
 
-def _parse_scp_records(scp_path: str) -> List[Tuple[str, str]]:
-    """Read ``id<TAB>path`` lines or jsonl rows with ``key`` and ``wav`` (or ``path``)."""
-    records: List[Tuple[str, str]] = []
+def check_mode(value: int) -> int:
+    if not isinstance(value, int) or value not in (0, 1):
+        raise ValueError(f"transcript_mode must be 0 (ordinary) or 1 (Clean), got {value!r}")
+    return int(value)
+
+
+def _parse_scp_rows(scp_path: str) -> List[Tuple[str, str, int]]:
+    records = []
     with open(scp_path, "r", encoding="utf-8", errors="replace") as handle:
         for raw in handle:
             line = raw.strip()
             if line.startswith("{"):
                 row = json.loads(line)
+                mode = check_mode(row.get("transcript_mode", 0))
                 utt_id, wav_path = str(row["key"]), str(row.get("wav") or row["path"])
             elif not line or line.startswith("#") or "\t" not in line:
                 continue
             else:
+                mode = 0
                 utt_id, wav_path = line.split("\t", 1)
             utt_id, wav_path = utt_id.strip(), wav_path.strip()
             if utt_id and wav_path:
-                records.append((utt_id, wav_path))
+                records.append((utt_id, wav_path, mode))
     return records
 
 
@@ -341,7 +350,7 @@ def audio_input_to_path_records(
     """Resolve wav/scp input into ``[(utt_id, wav_path), ...]`` plus source kind."""
     paths_or_scp, kind = resolve_infer_audio_input(audio_input)
     if kind == "scp":
-        return _parse_scp_records(paths_or_scp), kind
+        return [(k, w) for k, w, _ in _parse_scp_rows(paths_or_scp)], kind
     if kind != "wav":
         raise TypeError(f"path records only support wav/scp input, got {kind}")
     paths = [paths_or_scp] if isinstance(paths_or_scp, str) else list(paths_or_scp)
@@ -366,8 +375,50 @@ def audio_input_to_items(
     return audio_input_to_path_records(audio_input)
 
 
+def inference_items(audio_input, transcript_mode=None):
+    """Resolve modes once, before filtering, batching or sorting. Explicit modes override JSONL."""
+    if isinstance(audio_input, str) and is_scp_input(audio_input):
+        rows, kind = _parse_scp_rows(audio_input), "scp"
+    else:
+        items, kind = audio_input_to_items(audio_input)
+        rows = [(key, wav, 0) for key, wav in items]
+    if transcript_mode is None:
+        return rows, kind
+    if isinstance(transcript_mode, int):
+        modes = [check_mode(transcript_mode)] * len(rows)
+    else:
+        if not isinstance(transcript_mode, (list, tuple)) or len(transcript_mode) != len(rows):
+            raise ValueError("Pass a single transcript_mode or one mode per utterance")
+        modes = [check_mode(mode) for mode in transcript_mode]
+    return [(key, wav, mode) for (key, wav, _), mode in zip(rows, modes)], kind
+
+
+def _load_item(item, feat_extractor, sample_rate, max_audio_len, min_audio_len):
+    key, wav, mode = item
+    load = _load_wav_bytes_to_sample if isinstance(wav, bytes) else _load_wav_path_to_sample
+    sample = load(wav, key, feat_extractor, sample_rate, max_audio_len, min_audio_len)
+    if sample is not None:
+        sample["transcript_mode"] = mode
+    return sample
+
+
+class InferenceItems(IterDataPipe):
+    """Decode resolved items for HF, including individual continuous-engine fallbacks."""
+
+    def __init__(self, items, feat_extractor):
+        self.items = items
+        self.feat_extractor = feat_extractor
+
+    def __iter__(self):
+        for item in self.items:
+            sample = _load_item(item, self.feat_extractor, 16000, 30000, 0)
+            if sample is None:
+                raise ValueError(f"Audio outside supported duration range: {item[0]}")
+            yield sample
+
+
 def _load_path_records(
-    records: Sequence[Tuple[str, str]],
+    records: Sequence[Union[Tuple[str, str], Tuple[str, Union[str, bytes], int]]],
     feat_extractor: WhisperFeatureExtractor,
     sample_rate: int,
     max_audio_len: int,
@@ -379,16 +430,10 @@ def _load_path_records(
         return []
     workers = max(1, int(num_workers))
 
-    def _one(record: Tuple[str, str]) -> Optional[dict]:
-        utt_id, wav_path = record
-        return _load_wav_path_to_sample(
-            wav_path,
-            utt_id,
-            feat_extractor,
-            sample_rate,
-            max_audio_len,
-            min_audio_len,
-        )
+    def _one(record):
+        # Accept older callers' (key, path) pairs as ordinary transcription.
+        item = (*record, 0) if len(record) == 2 else record
+        return _load_item(item, feat_extractor, sample_rate, max_audio_len, min_audio_len)
 
     if workers == 1 or len(records) == 1:
         samples = [_one(record) for record in records]
@@ -407,7 +452,7 @@ class PrefetchBatchLoader:
 
     def __init__(
         self,
-        records: Sequence[Tuple[str, str]],
+        records: Sequence[Union[Tuple[str, str], Tuple[str, Union[str, bytes], int]]],
         feat_extractor: WhisperFeatureExtractor,
         batch_size: int,
         num_workers: int = 8,
@@ -478,7 +523,7 @@ def infer_prefetch_loader(
     prefetch_batches: int = 2,
 ) -> Tuple[PrefetchBatchLoader, str]:
     """Preferred inference loader: parallel wav read + Whisper feats, with batch prefetch."""
-    records, kind = audio_input_to_path_records(audio_input)
+    records, kind = inference_items(audio_input)
     loader = PrefetchBatchLoader(
         records,
         feat_extractor,

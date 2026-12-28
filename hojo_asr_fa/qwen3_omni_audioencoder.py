@@ -196,11 +196,17 @@ class ModifyQwen3OmniMoeAudioEncoder(Qwen3OmniMoePreTrainedModel):
         padded_feature = padded_feature.unsqueeze(1)
         # Split to chunk to avoid OOM during convolution
         padded_embeds = []
-        for chunk in padded_feature.split(self.conv_chunksize, dim=0):
-            padded_embed = F.gelu(self.conv2d1(chunk))
-            padded_embed = F.gelu(self.conv2d2(padded_embed))
-            padded_embed = F.gelu(self.conv2d3(padded_embed))
-            padded_embeds.append(padded_embed)
+        for chunk, lengths in zip(
+            padded_feature.split(self.conv_chunksize), chunk_lengths.split(self.conv_chunksize)
+        ):
+            # Clear each chunk's right padding before the next convolution.
+            x = chunk
+            for conv in (self.conv2d1, self.conv2d2):
+                x = F.gelu(conv(x))
+                lengths = (lengths + 1) // 2
+                padding = torch.arange(x.size(-1), device=x.device) >= lengths[:, None]
+                x.masked_fill_(padding[:, None, None, :], 0.0)
+            padded_embeds.append(F.gelu(self.conv2d3(x)))
         padded_embed = torch.cat(padded_embeds, dim=0)
         b, c, f, t = padded_embed.size()
         padded_embed = self.conv_out(padded_embed.permute(0, 3, 1, 2).contiguous().view(b, t, c * f))

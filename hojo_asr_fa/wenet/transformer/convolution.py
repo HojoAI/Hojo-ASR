@@ -25,11 +25,6 @@ from hojo_asr_fa.wenet.utils.class_utils import WENET_NORM_CLASSES
 class ConvolutionModule(nn.Module):
     """ConvolutionModule in Conformer model."""
 
-    # Frames at or beyond this index are extra length-bucket padding. They
-    # are zeroed before the depthwise conv so they act like its own zero
-    # padding, matching a run without the bucket padding.
-    time_limit = None
-
     def __init__(
         self,
         channels: int,
@@ -139,8 +134,9 @@ class ConvolutionModule(nn.Module):
         # GLU mechanism
         x = self.pointwise_conv1(x)  # (batch, 2*channel, dim)
         x = nn.functional.glu(x, dim=1)  # (batch, channel, dim)
-        if self.time_limit is not None and self.time_limit < x.size(2):
-            x[:, :, self.time_limit:] = 0.0
+        # GLU can revive padded frames through the pointwise bias.
+        if self.lorder == 0 and mask_pad.size(2) > 0:
+            x.masked_fill_(~mask_pad, 0.0)
 
         # 1D Depthwise Conv
         x = self.depthwise_conv(x)
